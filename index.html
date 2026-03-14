@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Voice Dictation Pro - Fixed Next</title>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; padding: 20px; background: #eceff1; text-align: center; }
+        .container { max-width: 650px; margin: auto; background: white; padding: 25px; border-radius: 15px; box-shadow: 0 10px 25px rgba(0,0,0,0.1); }
+        .controls { margin-top: 20px; display: flex; flex-direction: column; gap: 12px; text-align: left; background: #f8f9fa; padding: 20px; border-radius: 10px; }
+        label { font-weight: bold; color: #333; display: flex; justify-content: space-between; }
+        input[type="range"] { width: 100%; cursor: pointer; }
+        .btn-group { display: flex; gap: 10px; margin-top: 10px; }
+        button { flex: 1; padding: 15px; font-size: 1.1rem; cursor: pointer; border-radius: 8px; border: none; transition: 0.2s; color: white; font-weight: bold; }
+        .play-btn { background: #28a745; }
+        .stop-btn { background: #dc3545; }
+        .repeat-btn { background: #ffc107; color: #333; }
+        .next-btn { background: #17a2b8; }
+        .mic-indicator { font-size: 1rem; font-weight: bold; color: #28a745; margin-bottom: 10px; display: none; padding: 10px; border: 2px solid #28a745; border-radius: 8px; animation: blink 2s infinite; }
+        @keyframes blink { 0% { opacity: 1; } 50% { opacity: 0.4; } 100% { opacity: 1; } }
+        #status { margin-top: 15px; font-weight: bold; color: #007bff; min-height: 1.2em; transition: color 0.3s; }
+        .command-heard { color: #28a745 !important; font-size: 1.2rem; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>✍️ Journey Guide Dictator</h2>
+    <div id="micStatus" class="mic-indicator">🎤 Listening... (Say "REPEAT" or "NEXT")</div>
+    
+    <textarea id="textInput" rows="5" style="width:95%; border-radius:8px; padding:10px; border:1px solid #ccc;" placeholder="Paste text here..."></textarea>
+
+    <div class="controls">
+        <label>Reading Speed: <span id="speedVal">0.7</span>x</label>
+        <input type="range" id="speed" min="0.3" max="2" step="0.1" value="0.7">
+
+        <label>Words per Chunk: <span id="wordVal">10</span></label>
+        <input type="range" id="wordLimit" min="1" max="20" step="1" value="10">
+
+        <label>Wait Tolerance: <span id="gapVal">15</span>s</label>
+        <input type="range" id="gap" min="1" max="30" step="1" value="15">
+
+        <div class="btn-group">
+            <button class="play-btn" onclick="startDictation()">▶ Start</button>
+            <button class="stop-btn" onclick="stopDictation()">🛑 Stop</button>
+        </div>
+        
+        <div class="btn-group">
+            <button class="repeat-btn" onclick="triggerRepeat()">🔄 Repeat</button>
+            <button class="next-btn" onclick="triggerNext()">⏭ Next</button>
+        </div>
+    </div>
+    <div id="status">Ready...</div>
+</div>
+
+<script>
+    let synth = window.speechSynthesis;
+    let isStopping = false;
+    let shouldRepeat = false;
+    let forceNext = false;
+    let recognition;
+
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (SpeechRecognition) {
+        recognition = new SpeechRecognition();
+        recognition.continuous = true;
+        recognition.interimResults = true; // Hear words as you say them
+        recognition.lang = 'en-US';
+
+        recognition.onresult = (event) => {
+            for (let i = event.resultIndex; i < event.results.length; ++i) {
+                const transcript = event.results[i][0].transcript.toLowerCase();
+                console.log("Heard:", transcript);
+
+                if (transcript.includes("repeat") || transcript.includes("again")) {
+                    shouldRepeat = true;
+                    flashStatus("Command Heard: REPEAT");
+                } 
+                // Enhanced "Next" check
+                if (transcript.includes("next") || transcript.includes("skip") || transcript.includes("go")) {
+                    forceNext = true;
+                    flashStatus("Command Heard: NEXT");
+                }
+            }
+        };
+
+        recognition.onend = () => { if (!isStopping) recognition.start(); };
+    }
+
+    function flashStatus(msg) {
+        const s = document.getElementById('status');
+        s.innerText = msg;
+        s.classList.add('command-heard');
+        setTimeout(() => s.classList.remove('command-heard'), 1000);
+    }
+
+    const speedInput = document.getElementById('speed');
+    const gapInput = document.getElementById('gap');
+    const wordInput = document.getElementById('wordLimit');
+
+    speedInput.oninput = () => document.getElementById('speedVal').innerText = speedInput.value;
+    gapInput.oninput = () => document.getElementById('gapVal').innerText = gapInput.value;
+    wordInput.oninput = () => document.getElementById('wordVal').innerText = wordInput.value;
+
+    function triggerRepeat() { shouldRepeat = true; flashStatus("Manual: REPEAT"); }
+    function triggerNext() { forceNext = true; flashStatus("Manual: NEXT"); }
+
+    function stopDictation() {
+        isStopping = true;
+        synth.cancel();
+        if(recognition) recognition.stop();
+        document.getElementById('micStatus').style.display = 'none';
+        document.getElementById('status').innerText = "Stopped.";
+    }
+
+    async function startDictation() {
+        isStopping = false;
+        let text = document.getElementById('textInput').value;
+        if (!text) return;
+        const allWords = text.trim().split(/\s+/);
+        const chunkSize = parseInt(wordInput.value);
+        
+        synth.cancel(); 
+        try { recognition.start(); document.getElementById('micStatus').style.display = 'block'; } catch(e) {}
+
+        for (let i = 0; i < allWords.length; i += chunkSize) {
+            if (isStopping) break;
+
+            let rawChunk = allWords.slice(i, i + chunkSize).join(' ');
+            document.getElementById('status').innerText = `Reading chunk...`;
+            
+            await speakChunk(rawChunk);
+            
+            if (i + chunkSize < allWords.length || shouldRepeat) {
+                forceNext = false;
+                document.getElementById('status').innerText = "Listening for command...";
+                
+                let totalWaitSteps = parseInt(gapInput.value) * 10;
+                for(let j=0; j < totalWaitSteps; j++) {
+                    if (isStopping || forceNext || shouldRepeat) break;
+                    await new Promise(r => setTimeout(r, 100));
+                }
+
+                if (shouldRepeat) {
+                    shouldRepeat = false;
+                    i -= chunkSize; 
+                }
+            }
+        }
+        document.getElementById('status').innerText = "Finished.";
+    }
+
+    function speakChunk(text) {
+        return new Promise((resolve) => {
+            let utterance = new SpeechSynthesisUtterance(text);
+            utterance.rate = parseFloat(speedInput.value);
+            utterance.onend = () => resolve();
+            utterance.onerror = () => resolve();
+            synth.speak(utterance);
+        });
+    }
+</script>
+
+</body>
+</html>
